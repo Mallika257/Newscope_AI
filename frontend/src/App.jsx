@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Newspaper, Compass, Sparkles, Bookmark, History, Settings, Search, RefreshCw, ExternalLink, BrainCircuit, Menu, X, Trash2, SlidersHorizontal } from 'lucide-react';
 
 const API = 'http://localhost:8000/api';
@@ -30,13 +30,16 @@ export default function App() {
   const [error,setError] = useState('');
   const [mobileOpen,setMobileOpen] = useState(false);
 
+  const aiRequest = useRef(0);
+  function resetAI() { aiRequest.current += 1; setAnalysis(''); setAiLoading(false); }
+
   async function loadAll() {
     setLoading(true); setError('');
-    try {
-      const [n,b,h,p] = await Promise.all([request('/news'),request('/bookmarks'),request('/history'),request('/preferences')]);
-      setArticles(n); setBookmarks(b); setHistory(h); setPrefs(p);
-    } catch(e) { setError(e.message); }
-    finally { setLoading(false); }
+    const load = (path, set) => request(path).then(set);
+    const results = await Promise.allSettled([load('/news',setArticles),load('/bookmarks',setBookmarks),load('/history',setHistory),load('/preferences',setPrefs)]);
+    const failed = results.find(r=>r.status==='rejected');
+    if (failed) setError(failed.reason.message);
+    setLoading(false);
   }
   useEffect(()=>{loadAll();},[]);
   const visible = useMemo(()=>articles.filter(a=>
@@ -55,12 +58,13 @@ export default function App() {
     try { await request('/history',{method:'POST',body:JSON.stringify(a)}); setHistory(await request('/history')); }
     catch(e){setError(e.message);}
   }
-  async function openArticle(a) { setSelected(a); setAnalysis(''); await markRead(a); }
+  async function openArticle(a) { setSelected(a); resetAI(); await markRead(a); }
   async function analyze(a) {
-    setSelected(a); setAnalysis(''); setAiLoading(true); setError('');
-    try { const out=await request('/ai/analyze',{method:'POST',body:JSON.stringify(a)}); setAnalysis(out.analysis); }
-    catch(e){setError(e.message);}
-    finally{setAiLoading(false);}
+    resetAI(); const id = aiRequest.current;
+    setSelected(a); setAiLoading(true); setError('');
+    try { const out=await request('/ai/analyze',{method:'POST',body:JSON.stringify(a)}); if(id===aiRequest.current) setAnalysis(out.analysis); }
+    catch(e){if(id===aiRequest.current) setError(e.message);}
+    finally{if(id===aiRequest.current) setAiLoading(false);}
   }
   async function refresh() {
     setLoading(true); setError('');
@@ -82,7 +86,7 @@ export default function App() {
     <aside className={`sidebar ${mobileOpen?'open':''}`}>
       <div className="brand"><div className="brand-icon"><Newspaper size={21}/></div><div><b>NEWSCOPE</b><span>AI NEWS INTELLIGENCE</span></div><button className="mobile-close" onClick={()=>setMobileOpen(false)}><X/></button></div>
       <div className="nav-label">WORKSPACE</div>
-      {nav.map(([name,Icon])=><button key={name} className={`nav-item ${page===name?'active':''}`} onClick={()=>{setPage(name);setMobileOpen(false);setSelected(null);}}><Icon size={18}/>{name}</button>)}
+      {nav.map(([name,Icon])=><button key={name} className={`nav-item ${page===name?'active':''}`} onClick={()=>{setPage(name);setMobileOpen(false);setSelected(null);resetAI();}}><Icon size={18}/>{name}</button>)}
       <div className="sidebar-bottom"><div className="status-dot"/> API workspace <span>LOCAL</span></div>
     </aside>
     <main className="main">
@@ -90,7 +94,7 @@ export default function App() {
       <div className="content">
         {error && <div className="error">{error}<button onClick={()=>setError('')}>Dismiss</button></div>}
         {selected ? <section className="detail">
-          <button className="back" onClick={()=>{setSelected(null);setAnalysis('');}}>← Back to {page}</button>
+          <button className="back" onClick={()=>{setSelected(null);resetAI();}}>← Back to {page}</button>
           <div className="eyebrow">{selected.source} · {selected.category}</div><h1>{selected.title}</h1><p className="muted">{selected.published}</p>
           <p className="article-summary">{selected.summary || 'No article excerpt is available from this feed.'}</p>
           <div className="actions"><button className="primary" onClick={()=>analyze(selected)}><Sparkles size={16}/> Analyze with AI</button><button className="secondary" onClick={()=>saveBookmark(selected)}><Bookmark size={16}/> Save bookmark</button>{selected.url&&<a className="secondary link-btn" href={selected.url} target="_blank" rel="noreferrer">Read original <ExternalLink size={15}/></a>}</div>

@@ -30,7 +30,7 @@ def save_article(table, item):
     if table not in {"bookmarks", "history"}:
         raise ValueError("Unsupported table")
     stamp = "saved_at" if table == "bookmarks" else "viewed_at"
-    now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    now = datetime.now(timezone.utc).isoformat(timespec="microseconds")
     with db() as con:
         con.execute(f"""
         INSERT INTO {table}(url,title,source,summary,category,published,{stamp})
@@ -45,8 +45,9 @@ def save_article(table, item):
 def list_articles(table):
     if table not in {"bookmarks", "history"}:
         raise ValueError("Unsupported table")
+    order = "viewed_at" if table == "history" else "rowid"
     with db() as con:
-        return [dict(x) for x in con.execute(f"SELECT * FROM {table} ORDER BY rowid DESC")]
+        return [dict(x) for x in con.execute(f"SELECT * FROM {table} ORDER BY {order} DESC")]
 
 def delete_bookmark(url):
     with db() as con:

@@ -1,6 +1,8 @@
 import calendar
 import html
+import logging
 import re
+import urllib.request
 import feedparser
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
@@ -34,7 +36,14 @@ def clean_html(text):
     return " ".join(html.unescape(text).split())
 
 def _fetch_one(source, url):
-    parsed = feedparser.parse(url)
+    # download with a timeout; feedparser's own URL fetching has none
+    request = urllib.request.Request(url, headers={"User-Agent": "NewscopeAI/1.0", "Accept-Encoding": "identity"})
+    with urllib.request.urlopen(request, timeout=10) as response:
+        body = response.read()
+        headers = {"content-type": response.headers.get("Content-Type", "")}
+    parsed = feedparser.parse(body, response_headers=headers)
+    if not parsed.entries:
+        raise RuntimeError("no stories in feed response")
     result = []
     for entry in parsed.entries[:30]:
         link = entry.get("link", "")
@@ -55,12 +64,14 @@ def _fetch_one(source, url):
 def fetch_news():
     articles = []
     with ThreadPoolExecutor(max_workers=5) as pool:
-        jobs = [pool.submit(_fetch_one, s, u) for s, u in FEEDS.items()]
+        jobs = {pool.submit(_fetch_one, s, u): s for s, u in FEEDS.items()}
         for job in as_completed(jobs):
             try:
                 articles.extend(job.result())
-            except Exception:
-                pass
+            except Exception as e:
+                logging.warning("Feed failed (%s): %s", jobs[job], e)
+    if not articles:
+        raise RuntimeError("no source returned any stories. Check your internet connection and try again.")
     unique = {}
     for article in articles:
         unique[article["url"]] = article
